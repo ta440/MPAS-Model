@@ -5368,7 +5368,9 @@ module atm_time_integration
 
 !$OMP BARRIER
 !$OMP MASTER
+      call mpas_timer_start('fct_halo_old')
       call exchange_halo_group(block % domain, 'dynamics:'//trim(field_name)//'_old', config_gpu_aware_mpi)
+      call mpas_timer_stop('fct_halo_old')
 !$OMP END MASTER
 !$OMP BARRIER
 
@@ -5429,6 +5431,11 @@ module atm_time_integration
 
       do iScalar = 1, num_scalars
 
+         ! timers fct_copy_in, fct_copy_out: master thread's share of the loop (exact with one thread)
+!$OMP MASTER
+         call mpas_timer_start('fct_copy_in')
+!$OMP END MASTER
+
          !$acc parallel
 
          !$acc loop gang worker
@@ -5449,6 +5456,10 @@ module atm_time_integration
 #endif
 
          !$acc end parallel
+
+!$OMP MASTER
+         call mpas_timer_stop('fct_copy_in')
+!$OMP END MASTER
 
 !$OMP BARRIER
 
@@ -5775,7 +5786,9 @@ module atm_time_integration
 
 !$OMP BARRIER
 !$OMP MASTER
+         call mpas_timer_start('fct_halo_scale')
          call exchange_halo_group(block % domain, 'dynamics:scale', config_gpu_aware_mpi)
+         call mpas_timer_stop('fct_halo_scale')
 !$OMP END MASTER
 !$OMP BARRIER
 
@@ -5912,6 +5925,10 @@ module atm_time_integration
          ! hence the enforcement of PD in the copy back to the model state.
 !$OMP BARRIER
 
+!$OMP MASTER
+         call mpas_timer_start('fct_copy_out')
+!$OMP END MASTER
+
          !$acc parallel
 
          !$acc loop gang worker
@@ -5925,6 +5942,10 @@ module atm_time_integration
          end do
 
          !$acc end parallel
+
+!$OMP MASTER
+         call mpas_timer_stop('fct_copy_out')
+!$OMP END MASTER
 
       end do !  loop over scalars
 
@@ -6209,7 +6230,9 @@ module atm_time_integration
 
 !$OMP BARRIER
 !$OMP MASTER
+      call mpas_timer_start('fct_halo_old')
       call exchange_halo_group(block % domain, 'dynamics:'//trim(field_name)//'_old', config_gpu_aware_mpi)
+      call mpas_timer_stop('fct_halo_old')
 !$OMP END MASTER
 !$OMP BARRIER
 
@@ -6256,7 +6279,11 @@ module atm_time_integration
 
          !
          ! Copy the chunk into the work arrays (contiguous: nb consecutive tracers)
+         ! (timers fct_copy_in, fct_copy_out: master thread's share of the loop, exact with one thread)
          !
+!$OMP MASTER
+         call mpas_timer_start('fct_copy_in')
+!$OMP END MASTER
          do iCell=cellStart,cellEnd
             do k=1,nVertLevels
                do iS=1,nb
@@ -6272,6 +6299,9 @@ module atm_time_integration
                snew(iS,k,nCells+1) = 0.0_RKIND
             end do
          end do
+!$OMP MASTER
+         call mpas_timer_stop('fct_copy_in')
+!$OMP END MASTER
 
 !$OMP BARRIER
 
@@ -6550,7 +6580,9 @@ module atm_time_integration
          !
 !$OMP BARRIER
 !$OMP MASTER
+         call mpas_timer_start('fct_halo_scale')
          call exchange_halo_group(block % domain, 'dynamics:scale_chk', config_gpu_aware_mpi)
+         call mpas_timer_stop('fct_halo_scale')
 !$OMP END MASTER
 !$OMP BARRIER
 
@@ -6649,6 +6681,9 @@ module atm_time_integration
          ! hence the enforcement of PD in the copy back to the model state.
 !$OMP BARRIER
 
+!$OMP MASTER
+         call mpas_timer_start('fct_copy_out')
+!$OMP END MASTER
          do iCell=cellStart,cellEnd
             if(bdyMaskCell(iCell) <= nSpecZone) then ! regional_MPAS does spec zone update after transport.
                do k=1,nVertLevels
@@ -6658,6 +6693,9 @@ module atm_time_integration
                end do
             end if
          end do
+!$OMP MASTER
+         call mpas_timer_stop('fct_copy_out')
+!$OMP END MASTER
 
          iS0 = iS0 + nb
 
