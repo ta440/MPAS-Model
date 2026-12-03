@@ -19,7 +19,7 @@ module atm_kinematic
 #include "mpas_halo_interface.inc"
 
    private
-   public :: atm_kinematic_check_config, atm_kinematic_set_fluxes
+   public :: atm_kinematic_check_config, atm_kinematic_set_fluxes, atm_kinematic_chemistry
 
 
 contains
@@ -39,8 +39,9 @@ contains
       type (mpas_pool_type), intent(in) :: configs
       integer, intent(inout) :: ierr
 
-      character (len=StrKIND), pointer :: config_kinematic_case
+      character (len=StrKIND), pointer :: config_kinematic_case, config_kinematic_chemistry
       logical, pointer :: config_split_dynamics_transport
+      integer, pointer :: config_num_passive_tracers
 
       call mpas_pool_get_config(configs, 'config_kinematic_case', config_kinematic_case)
       if (trim(config_kinematic_case) == 'off') return
@@ -49,6 +50,27 @@ contains
       case ('lauritzen_nondiv', 'lauritzen_div', 'dcmip2012_1_2')
       case default
          call mpas_log_write('Unknown config_kinematic_case '''//trim(config_kinematic_case)//'''', &
+                             messageType=MPAS_LOG_ERR)
+         ierr = 1
+      end select
+
+      call mpas_pool_get_config(configs, 'config_kinematic_chemistry', config_kinematic_chemistry)
+      select case (trim(config_kinematic_chemistry))
+      case ('off')
+      case ('terminator')
+         call mpas_pool_get_config(configs, 'config_num_passive_tracers', config_num_passive_tracers)
+         if (config_num_passive_tracers < 3) then
+            call mpas_log_write('config_kinematic_chemistry = ''terminator'' needs config_num_passive_tracers >= 3.', &
+                                messageType=MPAS_LOG_ERR)
+            ierr = 1
+         end if
+         if (trim(config_kinematic_case) /= 'lauritzen_nondiv' .and. trim(config_kinematic_case) /= 'lauritzen_div') then
+            call mpas_log_write('config_kinematic_chemistry = ''terminator'' is for the Lauritzen flows only.', &
+                                messageType=MPAS_LOG_ERR)
+            ierr = 1
+         end if
+      case default
+         call mpas_log_write('Unknown config_kinematic_chemistry '''//trim(config_kinematic_chemistry)//'''', &
                              messageType=MPAS_LOG_ERR)
          ierr = 1
       end select
@@ -102,6 +124,91 @@ contains
       end select
 
    end subroutine atm_kinematic_set_fluxes
+
+
+   !-----------------------------------------------------------------------
+   !  routine atm_kinematic_chemistry
+   !
+   !> \brief Terminator toy chemistry of Lauritzen et al. (2015, GMD 8, 1299-1313)
+   !> \details Cl2 -> 2 Cl at rate k1 (a "terminator" line centred at 20N,
+   !>  300E) and Cl + Cl -> Cl2 at rate k2 = 1, on passive tracers 5c+2 (Cl)
+   !>  and 5c+3 (Cl2), c = 0, 1, ... The chemistry conserves Cly = Cl + 2 Cl2,
+   !>  which starts uniform (4e-6), so any deviation of Cly from uniform is a
+   !>  transport error. With first = .true. the pair is set to chemical
+   !>  equilibrium (their eq. 9); otherwise it is advanced over dt with the exact
+   !>  solution for fixed k1, k2 (their appendix, as in CAM's toy chemistry).
+   !>  Called once per step on time level 1, before the transport, on all cells
+   !>  including the halo (the chemistry is pointwise, so no exchange is
+   !>  needed). The output at a given time is therefore the state after the
+   !>  transport and before that step's chemistry, which leaves Cly unchanged.
+   !>  The t = 0 history file is written before the first step and still holds
+   !>  the transport-test shapes.
+   !-----------------------------------------------------------------------
+   subroutine atm_kinematic_chemistry(block, dt, first)
+
+      implicit none
+
+      type (block_type), intent(inout) :: block
+      real (kind=RKIND), intent(in) :: dt
+      logical, intent(in) :: first
+
+      character (len=StrKIND), pointer :: config_kinematic_chemistry
+      type (mpas_pool_type), pointer :: mesh, state
+      integer, pointer :: nCells, nVertLevels
+      real (kind=RKIND), dimension(:), pointer :: latCell, lonCell
+      real (kind=RKIND), dimension(:,:,:), pointer :: q
+
+      real (kind=RKIND), parameter :: cly0 = 4.0e-6_RKIND, k2 = 1.0_RKIND
+      real (kind=RKIND) :: lat_c, lon_c, k1, r, det, expdt, el, cl, cl2, cl_f
+      integer :: iCell, k, icl, ntr
+
+      call mpas_pool_get_config(block % configs, 'config_kinematic_chemistry', config_kinematic_chemistry)
+      if (trim(config_kinematic_chemistry) /= 'terminator') return
+
+      call mpas_pool_get_subpool(block % structs, 'mesh', mesh)
+      call mpas_pool_get_subpool(block % structs, 'state', state)
+      call mpas_pool_get_dimension(mesh, 'nCells', nCells)
+      call mpas_pool_get_dimension(mesh, 'nVertLevels', nVertLevels)
+      call mpas_pool_get_array(mesh, 'latCell', latCell)
+      call mpas_pool_get_array(mesh, 'lonCell', lonCell)
+      call mpas_pool_get_array(state, 'passive_tracers', q, 1)
+      ntr = size(q, 1)
+
+      lat_c = 20.0_RKIND * pii / 180.0_RKIND
+      lon_c = 300.0_RKIND * pii / 180.0_RKIND
+
+      do iCell = 1, nCells
+         k1 = max(0.0_RKIND, sin(latCell(iCell)) * sin(lat_c) &
+                             + cos(latCell(iCell)) * cos(lat_c) * cos(lonCell(iCell) - lon_c))
+         r = k1 / (4.0_RKIND * k2)
+         do k = 1, nVertLevels
+            icl = 2
+            do while (icl + 1 <= ntr)
+               if (first) then
+                  det = sqrt(r * r + 2.0_RKIND * r * cly0)
+                  cl = det - r
+                  q(icl,k,iCell) = cl
+                  q(icl+1,k,iCell) = 0.5_RKIND * (cly0 - cl)
+               else
+                  cl = q(icl,k,iCell)
+                  cl2 = q(icl+1,k,iCell)
+                  det = sqrt(max(0.0_RKIND, r * r + 2.0_RKIND * r * (cl + 2.0_RKIND * cl2)))
+                  expdt = exp(-4.0_RKIND * k2 * det * dt)
+                  if (abs(det * k2 * dt) > 1.0e-16_RKIND) then
+                     el = (1.0_RKIND - expdt) / det / dt
+                  else
+                     el = 4.0_RKIND * k2
+                  end if
+                  cl_f = -el * (cl - det + r) * (cl + det + r) / (1.0_RKIND + expdt + dt * el * (cl + r))
+                  q(icl,k,iCell) = cl + dt * cl_f
+                  q(icl+1,k,iCell) = cl2 - 0.5_RKIND * dt * cl_f
+               end if
+               icl = icl + 5
+            end do
+         end do
+      end do
+
+   end subroutine atm_kinematic_chemistry
 
 
    !-----------------------------------------------------------------------

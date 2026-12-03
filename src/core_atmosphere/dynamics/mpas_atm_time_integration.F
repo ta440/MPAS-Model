@@ -37,7 +37,7 @@ module atm_time_integration
    
    use mpas_atm_iau  
    use mpas_atm_dissipation_models
-   use atm_kinematic, only : atm_kinematic_check_config, atm_kinematic_set_fluxes
+   use atm_kinematic, only : atm_kinematic_check_config, atm_kinematic_set_fluxes, atm_kinematic_chemistry
 
    ! Provides definition of halo_exchange_routine
 #include "mpas_halo_interface.inc"
@@ -2731,6 +2731,8 @@ module atm_time_integration
          !
          if (config_num_passive_tracers > 0) then
             call exchange_halo_group(domain, 'dynamics:passive_tracers_old', config_gpu_aware_mpi)
+            ! kinematic tests: chemistry source on time level 1 (pointwise, halo included)
+            if (kinematic_transport) call atm_kinematic_chemistry(block, dt, itimestep == 1)
             call mpas_pool_get_array(state, 'passive_tracers', passive_tracers_1, 1)
             call mpas_pool_get_array(state, 'passive_tracers', passive_tracers_2, 2)
             passive_tracers_2(:,:,:) = passive_tracers_1(:,:,:)

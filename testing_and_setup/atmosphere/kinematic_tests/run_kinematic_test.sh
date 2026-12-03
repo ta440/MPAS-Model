@@ -6,7 +6,7 @@
 # Usage: run_kinematic_test.sh -c <case> -m <mesh> -d <mesh_dir> [-b <exe_dir>] [-n <ranks>]
 #                              [-t <dt>] [-k <rk_order>] [-L <on|off>] [-l <nlev>] [-N <ntracers>]
 #                              [-r <duration>]
-#                              [-i <output_interval>] [-o <run_dir>]
+#                              [-i <output_interval>] [-o <run_dir>] [-x <chemistry>]
 #
 set -e
 
@@ -16,17 +16,18 @@ MPIRUN=${MPAS_MPIRUN:-mpirun -n}
 PYTHON=${PYTHON:-python3}
 
 CASE=; MESH=; MESH_DIR=; EXE_DIR=$MPAS_ROOT; NRANKS=4; DT=; RKORDER=2; LIMITER=on; NLEV=; NTRACERS=
-DURATION=; OUTPUT_INTERVAL=; RUN_DIR=
+DURATION=; OUTPUT_INTERVAL=; RUN_DIR=; CHEMISTRY=off
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
-while getopts "c:m:d:b:n:t:k:L:l:N:r:i:o:h" opt; do
+while getopts "c:m:d:b:n:t:k:L:l:N:r:i:o:x:h" opt; do
    case $opt in
       c) CASE=$OPTARG ;;           m) MESH=$OPTARG ;;          d) MESH_DIR=$OPTARG ;;
       b) EXE_DIR=$OPTARG ;;        n) NRANKS=$OPTARG ;;        t) DT=$OPTARG ;;
       k) RKORDER=$OPTARG ;;        L) LIMITER=$OPTARG ;;
       l) NLEV=$OPTARG ;;           N) NTRACERS=$OPTARG ;;      r) DURATION=$OPTARG ;;
-      i) OUTPUT_INTERVAL=$OPTARG ;; o) RUN_DIR=$OPTARG ;;      *) usage ;;
+      i) OUTPUT_INTERVAL=$OPTARG ;; o) RUN_DIR=$OPTARG ;;      x) CHEMISTRY=$OPTARG ;;
+      *) usage ;;
    esac
 done
 [ -n "$CASE" ] && [ -n "$MESH" ] && [ -n "$MESH_DIR" ] || usage
@@ -91,6 +92,12 @@ for f in namelist.init_atmosphere streams.init_atmosphere namelist.atmosphere st
        -e "s/@DT@/$DT/g" -e "s/@RKORDER@/$RKORDER/g" -e "s/@MONOTONIC@/$MONOTONIC/g" -e "s/@DURATION@/$DURATION/g" -e "s/@OUTPUT_INTERVAL@/$OUTPUT_INTERVAL/g" \
        -e "s/@CASE@/$CASE/g" "$TEMPLATES/$f" > $f
 done
+# -x terminator: the toy chemistry of Lauritzen et al. (2015) on tracers 5c+2 and 5c+3
+if [ "$CHEMISTRY" != off ]; then
+   sed -i.bak "/config_kinematic_case/a\\
+    config_kinematic_chemistry = '$CHEMISTRY'
+" namelist.atmosphere && rm -f namelist.atmosphere.bak
+fi
 cp "$TEMPLATES/stream_list.atmosphere.output" .
 
 echo "== $CASE on $MESH: dt = $DT s, RK order $RKORDER, limiter $LIMITER, $NLEV levels, $NTRACERS tracers, $DURATION, $NRANKS ranks"
@@ -103,4 +110,9 @@ START=$(date +%s)
 $MPIRUN $NRANKS "$EXE_DIR/atmosphere_model" > atm.stdout 2>&1 || { echo "atmosphere_model failed; see $RUN_DIR/atm.stdout and log.atmosphere.*"; exit 1; }
 echo "   atmosphere_model: $(( $(date +%s) - START )) s"
 
-$PYTHON "$HERE/check_kinematic_test.py" "$RUN_DIR"
+if [ "$CHEMISTRY" != off ]; then
+   # tracers 2 and 3 hold Cl and Cl2, so the shape checks do not apply
+   echo "   chemistry '$CHEMISTRY': check_kinematic_test.py skipped"
+else
+   $PYTHON "$HERE/check_kinematic_test.py" "$RUN_DIR"
+fi

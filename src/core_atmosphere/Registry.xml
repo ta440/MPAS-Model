@@ -258,6 +258,11 @@
                      description="Kinematic transport test: skip the dynamics and prescribe the transport mass fluxes from an analytic flow. `off' runs the full model"
                      possible_values="`off', `lauritzen_nondiv', `lauritzen_div', `dcmip2012_1_2'"/>
 
+                <nml_option name="config_kinematic_chemistry" type="character" default_value="off" in_defaults="false"
+                     units="-"
+                     description="Chemistry source in kinematic transport tests. `terminator': the toy chemistry of Lauritzen et al. (2015), Cl2 <-> 2 Cl, on passive tracers 5c+2 (Cl) and 5c+3 (Cl2), set to chemical equilibrium at the first step and advanced with the exact one-step solution before every later step"
+                     possible_values="`off', `terminator'"/>
+
                 <nml_option name="config_smagorinsky_coef" type="real" default_value="0.125" in_defaults="false"
                      units="-"
                      description="Dimensionless empirical parameter relating the strain tensor to the eddy viscosity in the Smagorinsky turbulence model"
