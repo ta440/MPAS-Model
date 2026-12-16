@@ -461,8 +461,11 @@ module atm_core_interface
    function atm_setup_block(block) result(ierr)
 
       use mpas_derived_types, only : block_type
+      use mpas_derived_types, only : mpas_pool_type
       use mpas_pool_routines, only : mpas_pool_get_config
+      use mpas_pool_routines, only : mpas_pool_get_subpool, mpas_pool_add_dimension
       use mpas_log, only : mpas_log_write
+      use atm_time_integration, only : atm_fct_chunk_width
 
       implicit none
 
@@ -471,10 +474,37 @@ module atm_core_interface
 
       integer, pointer :: cam_pcnst
       integer :: err_level
+      integer, pointer :: config_fct_tracer_chunk
+      integer, pointer :: num_scalars
+      integer :: chunk_width
+      type (mpas_pool_type), pointer :: statePool
 
       ierr = 0
 
       call atm_generate_structs(block, block % structs, block % dimensions, block % packages)
+
+      !
+      ! Width of the scale-factor fields of the tracer-chunked FCT (scale_in, scale_out): the
+      ! widest balanced chunk of the scalars, so that their halo exchange carries no unused
+      ! entries in that chunk. Setting the dimension here takes precedence over its Registry
+      ! definition (the namelist value, used only if num_scalars is not yet known, as when
+      ! MPAS-A is a dycore in CAM)
+      !
+      call mpas_pool_get_config(block % domain % configs, 'config_fct_tracer_chunk', config_fct_tracer_chunk)
+      if (config_fct_tracer_chunk > 0) then
+         nullify(num_scalars)
+         call mpas_pool_get_subpool(block % structs, 'state', statePool)
+         err_level = mpas_pool_get_error_level()
+         call mpas_pool_set_error_level(MPAS_POOL_SILENT)
+         call mpas_pool_get_dimension(statePool, 'num_scalars', num_scalars)
+         call mpas_pool_set_error_level(err_level)
+         if (associated(num_scalars)) then
+            chunk_width = max(1, atm_fct_chunk_width(num_scalars, config_fct_tracer_chunk))
+            call mpas_pool_add_dimension(block % dimensions, 'fct_chunk_width', chunk_width)
+            call mpas_log_write('Tracer-chunked FCT: at most $i tracers per chunk; widest chunk $i tracers', &
+                                intArgs=[config_fct_tracer_chunk, chunk_width])
+         end if
+      end if
 
       !
       ! When MPAS-A is operating as a dycore in CAM, the scalars/scalars_tend var_arrays are

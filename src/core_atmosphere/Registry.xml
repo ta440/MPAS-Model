@@ -32,6 +32,8 @@
                      description="The number of atmospheric layers"/>
                 <dim name="nVertLevelsP1"      definition="nVertLevels+1"
                      description="The number of atmospheric levels, always one more than the number of layers"/>
+                <dim name="fct_chunk_width" definition="namelist:config_fct_tracer_chunk"
+                     description="Width of the widest tracer chunk in the tracer-chunked FCT limiter. Set in atm_setup_block from num_scalars and config_fct_tracer_chunk (balanced chunks); the namelist value is only a fallback"/>
 
 #ifdef DO_PHYSICS
                 <dim name="nMonths"            definition="namelist:months"
@@ -245,6 +247,11 @@
                      units="-"
                      description="Upwinding coefficient in the 3rd order advection scheme"
                      possible_values="0 $\leq$ config_coef_3rd_order $\leq$ 1"/>
+
+                <nml_option name="config_fct_tracer_chunk" type="integer" default_value="0" in_defaults="false"
+                     units="-"
+                     description="Maximum number of tracers per chunk in the FCT (monotonic) transport stage; the tracers are split into ceiling(N/config_fct_tracer_chunk) chunks of nearly equal size. 0 uses the original one-tracer-at-a-time routine"
+                     possible_values="Non-negative integer values"/>
 
                 <nml_option name="config_smagorinsky_coef" type="real" default_value="0.125" in_defaults="false"
                      units="-"
@@ -2201,6 +2208,12 @@
         <var_struct name="halo_scratch" time_levs="1">
                 <var name="scale" type="real" dimensions="nVertLevels TWO nCells" units="-"
                      description="Scaling coefficients for monotonic-limited horizontal fluxes"
+                     persistence="scratch" />
+                <var name="scale_in" type="real" dimensions="fct_chunk_width nVertLevels nCells" units="-"
+                     description="Incoming-flux scaling coefficients for the tracer-chunked FCT limiter"
+                     persistence="scratch" />
+                <var name="scale_out" type="real" dimensions="fct_chunk_width nVertLevels nCells" units="-"
+                     description="Outgoing-flux scaling coefficients for the tracer-chunked FCT limiter"
                      persistence="scratch" />
         </var_struct>
 
